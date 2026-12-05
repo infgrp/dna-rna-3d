@@ -546,6 +546,92 @@ function buildNuc() {
 }
 
 // ═════════════════════════ ③ RNA의 종류 ═════════════════════════
+// ═════════════════════════ 정교한 리보솜 모형 (공용) ═════════════════════════
+// 큰 소단위체: 중앙 돌기·L1 줄기·P 줄기, 아래쪽 평평한 접촉면, 펩타이드 출구 터널
+// 작은 소단위체: 머리·몸통·플랫폼, 위쪽 mRNA 홈. 속에는 rRNA 나선, 겉에는 리보솜 단백질
+function riboRand(sd) { let x = sd; return () => ((x = (x * 16807) % 2147483647) / 2147483647); }
+function lumpyBody(h, shape, mat) {
+  const m = B.MeshBuilder.CreateSphere("rb", { diameter: 2, segments: 48, updatable: true }, scene);
+  const pos = m.getVerticesData(B.VertexBuffer.PositionKind);
+  for (let i = 0; i < pos.length; i += 3) {
+    const L = Math.hypot(pos[i], pos[i + 1], pos[i + 2]) || 1, n = new V(pos[i] / L, pos[i + 1] / L, pos[i + 2] / L), q = shape(n);
+    pos[i] = q.x * h.x; pos[i + 1] = q.y * h.y; pos[i + 2] = q.z * h.z;
+  }
+  m.updateVerticesData(B.VertexBuffer.PositionKind, pos);
+  const nrm = []; B.VertexData.ComputeNormals(pos, m.getIndices(), nrm); m.updateVerticesData(B.VertexBuffer.NormalKind, nrm); m.refreshBoundingInfo();
+  m.material = mat; return m;
+}
+const rbump = (n, d, a, w) => a * Math.exp(-(1 - V.Dot(n, d.normalizeToNew())) / w);
+const rnoise = (n) => 0.045 * Math.sin(5.1 * n.x + 2.3 * n.y + 0.4) * Math.sin(4.7 * n.z - 1.9 * n.y + 0.7) + 0.03 * Math.sin(9.3 * n.y + 7.1 * n.z + 3 * n.x) + 0.015 * Math.sin(17 * n.x - 13 * n.z);
+function largeShape(n) {
+  const r = 1 + rnoise(n) + rbump(n, new V(0, 1, 0.15), 0.2, 0.06) + rbump(n, new V(-0.88, 0.45, 0.1), 0.34, 0.025) + rbump(n, new V(0.9, 0.3, 0.3), 0.3, 0.02);
+  const q = n.scale(r);
+  if (q.y < -0.42) q.y = -0.42 + 0.16 * Math.exp(-(q.x * q.x) / 0.45 - (q.z * q.z) / 0.35);   // tRNA가 들어가는 오목한 접촉면
+  return q;
+}
+function smallShape(n) {
+  const r = 1 + rnoise(n.scale(1.3)) + rbump(n, new V(-0.92, 0.25, 0), 0.24, 0.05) + rbump(n, new V(0.85, -0.05, 0.35), 0.18, 0.035) + rbump(n, new V(0.25, -0.6, -0.7), 0.18, 0.04);
+  const q = n.scale(r);
+  if (q.y > 0.45) q.y = 0.45 - 0.14 * Math.exp(-(q.z * q.z) / 0.04);   // mRNA가 지나가는 홈
+  return q;
+}
+function rnaHelices(parent, h, count, rnd, y0, info) {
+  const mat = M("#c08bff", { e: 0.4 }), out = [];
+  for (let k = 0; k < count; k++) {
+    const c = new V((rnd() * 2 - 1) * 0.55 * h.x, y0 + (rnd() * 2 - 1) * 0.3 * h.y, (rnd() * 2 - 1) * 0.5 * h.z);
+    const ax = new V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(), u = V.Cross(ax, Math.abs(ax.y) < 0.9 ? V.Up() : V.Right()).normalize(), w = V.Cross(ax, u);
+    const len = (0.35 + rnd() * 0.35) * Math.min(h.x, h.y, h.z) * 1.6, rad = 0.09 * Math.min(h.x, h.z), turns = 3 + Math.floor(rnd() * 3);
+    for (const ph of [0, 2.4]) {   // 두 가닥이 꼬인 rRNA 나선(줄기)
+      const pts = []; for (let i = 0; i <= 40; i++) { const t = i / 40, a = t * turns * 2 * Math.PI + ph; pts.push(c.add(ax.scale((t - 0.5) * len)).add(u.scale(rad * Math.cos(a))).add(w.scale(rad * Math.sin(a)))); }
+      const tb = B.MeshBuilder.CreateTube("rh", { path: pts, radius: 0.028 * Math.min(h.x, h.z), tessellation: 5 }, scene); tb.parent = parent; tb.material = mat; tb.metadata = { info }; out.push(tb);
+    }
+  }
+  return out;
+}
+function riboProteins(parent, h, shape, count, rnd, side, info) {
+  const cols = ["#d9b46e", "#6fc193", "#d98f7c", "#7fb0dc"], out = [];
+  for (let k = 0; k < count; k++) {
+    let n; do { n = new V(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1); } while (n.length() < 0.1 || (side > 0 ? n.y < -0.2 : n.y > 0.2));
+    n.normalize(); const q = shape(n), p = new V(q.x * h.x, q.y * h.y, q.z * h.z).scale(0.97), r = (0.09 + rnd() * 0.08) * Math.min(h.x, h.z) * 0.55;
+    const m = lumpyBody(new V(r, r, r), (nn) => nn.scale(1 + 0.12 * Math.sin(4 * nn.x + k) * Math.sin(3.5 * nn.y - k) + 0.07 * Math.sin(5 * nn.z + 2 * k)), M(cols[k % 4], { e: 0.25 })); m.parent = parent; m.position = p; m.scaling = new V(1 + rnd() * 0.5, 0.8 + rnd() * 0.4, 1 + rnd() * 0.3);
+    m.metadata = { info }; out.push(m);
+  }
+  return out;
+}
+// opts: hl(큰 반지름), hs(작은 반지름), dx(자리 간격), siteY(큰 소단위체 기준 자리 높이), siteH, ptc(큰 소단위체 기준 PTC 위치)
+function makeRibosome(o) {
+  const rnd = riboRand(o.seed || 97);
+  const lg = own(new B.TransformNode("ribL", scene)), sm = own(new B.TransformNode("ribS", scene));
+  const INFO_L = "<b>큰 소단위체</b>(진핵 60S) — rRNA 3종과 단백질 약 47종. 아래쪽 오목한 면에 <b>A·P·E 자리</b>가 있고, rRNA가 아미노산 사이의 <b>펩타이드 결합</b>을 만든다(리보자임). 사슬은 <b>출구 터널</b>로 빠져나간다.";
+  const INFO_S = "<b>작은 소단위체</b>(진핵 40S) — rRNA 1종과 단백질 약 33종. 위쪽 홈에 <b>mRNA</b>가 끼고, 코돈과 tRNA 안티코돈이 맞는지 <b>확인(해독)</b>한다.";
+  const bodyL = lumpyBody(o.hl, largeShape, M("#6aa6ff", { a: o.aL ?? 0.3, e: 0.25 })); bodyL.parent = lg; bodyL.metadata = { info: INFO_L };
+  const bodyS = lumpyBody(o.hs, smallShape, M("#9fd0ff", { a: o.aS ?? 0.36, e: 0.25 })); bodyS.parent = sm; bodyS.metadata = { info: INFO_S };
+  const rL = rnaHelices(lg, o.hl, 9, rnd, 0.15 * o.hl.y, "<b>rRNA</b> — 리보솜 무게의 약 2/3가 rRNA다. 여러 곳에서 스스로 접혀 꼬인 <b>나선 줄기</b>를 만들고, 이 뼈대가 리보솜의 모양과 기능(펩타이드 결합 형성)을 결정한다.");
+  const rS = rnaHelices(sm, o.hs, 6, rnd, -0.1 * o.hs.y, "<b>rRNA</b> — 작은 소단위체의 rRNA는 mRNA의 코돈과 tRNA의 안티코돈이 올바르게 짝지었는지 확인한다.");
+  const PINFO = "<b>리보솜 단백질</b> — rRNA 뼈대 겉에 붙어 구조를 안정시킨다. 리보솜은 rRNA와 단백질로 된 <b>막 없는</b> 소기관이다.";
+  const pL = riboProteins(lg, o.hl, largeShape, 26, rnd, 1, PINFO), pS = riboProteins(sm, o.hs, smallShape, 16, rnd, -1, PINFO);
+  // A·P·E 자리 (큰 소단위체 아래 오목한 면)
+  const SITE = [["E", "#b0bec5", "<b>E 자리</b>(Exit) — 아미노산을 넘겨준 빈 tRNA가 리보솜을 떠나는 자리."],
+                ["P", "#ffd24a", "<b>P 자리</b>(Peptidyl) — 자라는 폴리펩타이드 사슬을 단 tRNA가 있는 자리."],
+                ["A", "#5fd3a8", "<b>A 자리</b>(Aminoacyl) — 새 아미노산을 단 tRNA가 들어와 코돈과 짝을 짓는 자리."]];
+  const sites = SITE.map(([k, c, info], i) => { const b = B.MeshBuilder.CreateBox("site", { width: o.dx * 0.86, height: o.siteH, depth: 0.08 }, scene); b.parent = lg;
+    b.position = new V((i - 1) * o.dx + (o.siteX0 || 0), o.siteY, 0.62 * Math.min(1, o.hl.z)); b.material = M(c, { a: 0.22, e: 0.6 }); b.metadata = { info }; return b; });
+  // 펩타이드 전이 중심과 출구 터널
+  const ptc = o.ptc, ts = o.tunS || 1, tun = [ptc, ptc.add(new V(-0.22, 0.38, -0.3).scale(ts)), ptc.add(new V(-0.48, 0.78, -0.62).scale(ts)), ptc.add(new V(-0.72, 1.2, -0.92).scale(ts))];
+  const tube = B.MeshBuilder.CreateTube("tun", { path: B.Curve3.CreateCatmullRomSpline(tun, 8, false).getPoints(), radius: 0.24 * ts, tessellation: 16, cap: B.Mesh.NO_CAP }, scene);
+  tube.parent = lg; tube.material = M("#0c1830", { a: 0.42, e: 0.1 }); tube.metadata = { info: "<b>펩타이드 출구 터널</b> — 큰 소단위체를 꿰뚫는 길이 약 10 nm의 통로. 새로 만들어진 폴리펩타이드가 이 터널을 지나 리보솜 밖으로 나온다." };
+  const ring = B.MeshBuilder.CreateTorus("ptc", { diameter: 0.55, thickness: 0.06, tessellation: 24 }, scene); ring.parent = lg; ring.position = ptc.clone(); ring.material = M("#ffef8a", { e: 0.8 });
+  ring.metadata = { info: "<b>펩타이드 전이 중심(PTC)</b> — 큰 소단위체의 rRNA가 P 자리 사슬을 A 자리 아미노산에 옮겨 붙여 <b>펩타이드 결합</b>을 만드는 곳. 단백질이 아닌 RNA가 촉매하는 <b>리보자임</b>이다." };
+  const L = [bodyL, ...rL, ...pL, ...sites, tube, ring], S = [bodyS, ...rS, ...pS];
+  return { lg, sm, tun, ptc, sites,
+    visL(v) { for (const m of L) { m.visibility = v; m.isPickable = v > 0.3; } }, visS(v) { for (const m of S) { m.visibility = v; m.isPickable = v > 0.3; } },
+    tunnelAt(sd) {   // 터널 입구에서 거리 sd 만큼 간 점(큰 소단위체 기준), 터널을 지나면 바깥으로 계속
+      let acc = 0;
+      for (let i = 1; i < tun.length; i++) { const a = tun[i - 1], b = tun[i], d = b.subtract(a).length(); if (acc + d >= sd) return V.Lerp(a, b, (sd - acc) / d); acc += d; }
+      const last = tun[tun.length - 1], dir = last.subtract(tun[tun.length - 2]).normalize(), k = sd - acc;
+      return last.add(dir.scale(k * 0.8)).add(new V(-0.35 * k, 0.15 * Math.sin(k * 2.2), 0.25 * Math.cos(k * 1.7)));
+    } };
+}
 function buildRNA() {
   camSet(new V(0, 0, 0), 30, -Math.PI / 2, Math.PI / 2 - 0.12);
   const balls = tiBall(400), segs = tiCyl(500), rungs = tiBox(300);
@@ -625,17 +711,16 @@ function buildRNA() {
 
   // 리보솜 (rRNA + 단백질)
   const rc = new V(12.5, 0.5, 0);
-  const big = own(B.MeshBuilder.CreateSphere("lg", { diameter: 5.2, segments: 32 }, scene)); big.scaling = new V(1.25, 0.82, 0.95); big.position = rc.add(new V(0, 1.2, 0)); big.material = M("#6aa6ff", { a: 0.55, e: 0.25 });
-  const sm = own(B.MeshBuilder.CreateSphere("sm", { diameter: 4.2, segments: 32 }, scene)); sm.scaling = new V(1.25, 0.55, 0.9); sm.position = rc.add(new V(0, -1.55, 0)); sm.material = M("#9fd0ff", { a: 0.6, e: 0.25 });
-  big.metadata = { info: "<b>큰 소단위체</b> — rRNA와 단백질로 이루어지며, 아미노산 사이의 <b>펩타이드 결합</b>을 만드는 일을 rRNA가 맡는다(리보자임)." };
-  sm.metadata = { info: "<b>작은 소단위체</b> — mRNA가 이 틈에 끼어 코돈과 tRNA의 안티코돈이 짝을 맞춘다." };
-  const rl = []; for (let i = 0; i < 70; i++) { const a = i * 0.55, r = 1.6 + 0.5 * Math.sin(i * 0.9); rl.push(rc.add(new V(r * Math.cos(a) * 1.1, 1.2 + 0.9 * Math.sin(i * 0.37), r * Math.sin(a) * 0.7))); }
-  const rr = own(B.MeshBuilder.CreateTube("rr", { path: rl, radius: 0.06, tessellation: 6 }, scene)); rr.material = M("#c08bff", { e: 0.35 }); rr.isPickable = false;
+  const RB = makeRibosome({ hl: new V(3.1, 2.1, 2.3), hs: new V(2.6, 1.2, 1.9), dx: 1.4, siteY: -0.95, siteH: 1.3, ptc: new V(0.3, -0.35, 0), tunS: 1.9, aL: 0.36, aS: 0.42, seed: 31 });
+  RB.lg.position = rc.add(new V(0, 1.55, 0)); RB.sm.position = rc.add(new V(0, -1.35, 0));
+  const rlm = RB.lg.getChildMeshes()[3], rl = [null];
+  tag("큰 소단위체", () => RB.lg.position.add(new V(-3.0, 1.9, 0)), "dim"); tag("작은 소단위체", () => RB.sm.position.add(new V(-2.9, -1.2, 0)), "dim");
+  tag("출구 터널", () => RB.lg.position.add(RB.tun[3]).add(new V(-0.4, 0.45, 0)), "dim"); tag("리보솜 단백질", () => RB.lg.position.add(new V(2.9, 1.5, 0.8)), "dim");
   const mr = []; for (let i = 0; i < 18; i++) mr.push(rc.add(new V(-3.4 + i * 0.4, -0.55, 0)));
   const mt = own(B.MeshBuilder.CreateTube("mr", { path: mr, radius: 0.07, tessellation: 6 }, scene)); mt.material = M("#c08bff", { e: 0.3 });
   ["E", "P", "A"].forEach((s, k) => tag(s + " 자리", () => rc.add(new V(-1.4 + k * 1.4, 0.15, 1.3)), ""));
   tag("<b>리보솜</b> (rRNA + 단백질)", () => rc.add(new V(0, 4.3, 0)), "big always");
-  tag("rRNA", () => rl[40], "dim");
+  tag("rRNA 나선", () => rlm.getBoundingInfo().boundingSphere.centerWorld, "dim");
 
   balls.end(); segs.end(); rungs.end();
   rungs.m.metadata = { info: (id) => id && id.b ? `<b>${BASE[id.b].n}(${id.b})</b>${id.ac ? " — 안티코돈의 일부" : ""}${id.g === "m" ? " — mRNA의 염기. 3개씩 묶어 코돈이 된다." : id.g === "t" ? " — tRNA는 한 가닥이지만 스스로 접혀 상보적인 염기끼리 짝을 짓는다." : ""}` : null };
@@ -934,10 +1019,12 @@ function buildExpr() {
     const balls = tiBall(N), segs = tiCyl(N + 12), rungs = tiBox(N);
     rungs.m.thinInstanceEnablePicking = true;
     const mPts = []; for (let i = 0; i < N; i++) mPts.push(new V(xs(i), 0, 0));
-    const lg = own(B.MeshBuilder.CreateSphere("lg", { diameter: 1, segments: 28 }, scene)); lg.scaling = new V(4.0, 2.4, 2.6); lg.material = M("#6aa6ff", { a: 0.33, e: 0.25 });
-    const sm = own(B.MeshBuilder.CreateSphere("sm", { diameter: 1, segments: 28 }, scene)); sm.scaling = new V(3.8, 1.3, 2.4); sm.material = M("#9fd0ff", { a: 0.4, e: 0.25 });
-    lg.metadata = { info: "<b>리보솜 큰 소단위체</b> — P 자리의 펩타이드를 A 자리 아미노산으로 옮겨 붙이며 <b>펩타이드 결합</b>을 만든다." };
-    sm.metadata = { info: "<b>리보솜 작은 소단위체</b> — mRNA를 붙잡고 코돈과 안티코돈의 짝을 확인한다." };
+    const LGY = 1.85;   // 큰 소단위체 중심 높이
+    const RB = makeRibosome({ hl: new V(2.15, 1.5, 1.45), hs: new V(1.95, 0.68, 1.25), dx: 1.02, siteX0: -0.51, siteY: 1.1 - LGY, siteH: 1.7, ptc: new V(0.05, 2.15 - LGY, 0), aL: 0.26, aS: 0.34, seed: 53 });
+    const lg = RB.lg, sm = RB.sm;
+    tag("출구 터널", () => (RB.visLv > 0.5 ? lg.position.add(RB.tun[3]).add(new V(-0.3, 0.4, 0)) : null), "dim");
+    tag("펩타이드 결합 형성 (PTC)", () => (RB.visLv > 0.5 && sepV < 0.2 ? lg.position.add(RB.ptc).add(new V(1.7, 0.55, 0.4)) : null), "dim");
+    let sepV = 0;
     const siteT = ["E", "P", "A"].map((k) => tag(k + " 자리", null, "dim"));
     const C = cod.length, nC = C - 2, Tinit = 3.0, Tc = 3.6, tEnd = Tinit + nC * Tc, DUR = tEnd + 5.0;
     const trna = [];
@@ -974,7 +1061,7 @@ function buildExpr() {
     const top = (j, t) => { const p = trPos(j, t) || new V(cx(j), 0, 0); return p.add(new V(0.55, 2.05, 0)); };
     function update(t) {
       const rx = ribX(t), sep = smooth(tEnd + 2.4, tEnd + 4.4, t), join = smooth(1.2, 2.4, t);
-      sm.position.set(rx, -0.55 - 1.4 * sep, 0); lg.position.set(rx, 1.55 + 3.5 * (1 - join) + 1.8 * sep, 0); lg.visibility = Math.max(0.05, join);
+      sepV = sep; sm.position.set(rx, -0.55 - 1.4 * sep, 0); lg.position.set(rx, LGY + 3.5 * (1 - join) + 1.8 * sep, 0); RB.visLv = Math.max(0.05, join); RB.visL(RB.visLv);
       ["E", "P", "A"].forEach((k, i) => (siteT[i].pos = join > 0.5 && sep < 0.2 ? new V(rx - 1.53 + i * 1.02, -1.55, 1.3) : null));
       balls.begin(); segs.begin(); rungs.begin();
       for (let i = 0; i < N; i++) { balls.ball(mPts[i], 0.1, MRNA); if (i) segs.seg(mPts[i - 1], mPts[i], 0.06, MRNA); rungs.add(mPts[i].add(new V(0, 0.2, 0)), UP, 0.36, 0.16, 0.1, RGB[seq[i]], new V(0, 0, 1), { i }); }
@@ -986,7 +1073,9 @@ function buildExpr() {
       const base = c < 0 ? top(0, t) : rel > 0 ? home(owner) : V.Lerp(top(c, t), top(owner, t), f);
       const drift = new V(-1.6 * rel, 2.2 * rel, 1.4 * rel);
       const chainN = c < 0 ? 1 : owner + (f > 0.5 ? 1 : 0);   // 사슬에 든 아미노산 수
-      const chainPos = (i) => { const k = (c < 0 ? 0 : c + f) - i; return base.add(new V(-0.3 * k, 0.5 * k, 0.2 * Math.sin(k * 1.3))).add(drift); };
+      const chainPos = (i) => { const k = (c < 0 ? 0 : c + f) - i; if (k <= 0.001) return base.add(drift);
+        const inT = lg.position.add(RB.tunnelAt(0.46 * k));   // 이전 아미노산일수록 터널 안쪽 깊이
+        return V.Lerp(base, inT, Math.min(1, k)).add(drift); };
       for (let j = 0; j <= nC; j++) {
         const aa = trna[j].aa, inT = trPos(j, t);
         if (j <= (c < 0 ? 0 : c)) { aa.setEnabled(true); aa.position.copyFrom(chainPos(j)); }
